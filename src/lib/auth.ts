@@ -20,6 +20,11 @@ export function isPasswordConfigured(): boolean {
   return getPassword().length > 0;
 }
 
+/** 是否允许访客免密浏览与播放（此时 PASSWORD 仅用于保护管理接口与设置面板） */
+export function isGuestAccessEnabled(): boolean {
+  return process.env.GUEST_ACCESS === 'true';
+}
+
 function getSecret(): string {
   if (process.env.PROXY_SECRET) return process.env.PROXY_SECRET;
   return crypto.createHash('sha256').update(getPassword() + ':libretv::session-salt').digest('hex');

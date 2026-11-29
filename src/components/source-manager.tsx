@@ -71,6 +71,7 @@ const SECONDARY_TABS: Record<PrimaryTab, { id: SecondaryTab; label: string }[]> 
 const TAB_STORAGE_KEY = 'libretv-settings-tab';
 
 export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { verified, passwordRequired, guestAccess, openLogin, logout } = useAuth();
   const [primary, setPrimary] = useState<PrimaryTab>('sources');
   const [secondary, setSecondary] = useState<Record<PrimaryTab, SecondaryTab>>({
     sources: 'vod',
@@ -114,6 +115,8 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
   }, [primary, secondary]);
 
   const current = secondary[primary];
+  const isAdminPanel = primary === 'sources' || primary === 'data';
+  const adminLocked = isAdminPanel && !verified;
 
   return (
     <Drawer
@@ -124,9 +127,20 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
       mobileFull
       subheader={
         <div className="space-y-2">
-          <TabRow tabs={PRIMARY_TABS} value={primary} onChange={setPrimary} variant="primary" ariaLabel="设置分类" />
+          <div className="flex items-center justify-between gap-2">
+            <TabRow tabs={PRIMARY_TABS} value={primary} onChange={setPrimary} variant="primary" ariaLabel="设置分类" />
+            {verified && passwordRequired && guestAccess && (
+              <button
+                type="button"
+                onClick={logout}
+                className="shrink-0 text-xs text-muted hover:text-content px-2 py-1 rounded border border-line"
+              >
+                退出管理
+              </button>
+            )}
+          </div>
           {/* 分组下只有一项时无需二级导航，直接展示该面板 */}
-          {SECONDARY_TABS[primary].length > 1 && (
+          {!adminLocked && SECONDARY_TABS[primary].length > 1 && (
             <TabRow
               tabs={SECONDARY_TABS[primary]}
               value={current}
@@ -138,13 +152,27 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
         </div>
       }
     >
-      {current === 'vod' && <VodSourcesPanel />}
-      {current === 'live' && <LiveSourceManager />}
-      {current === 'playback' && <PlaybackPanel />}
-      {current === 'image' && <ImagePanel />}
-      {current === 'home' && <HomePanel />}
-      {current === 'subs' && <SourceSubscriptions />}
-      {current === 'io' && <ConfigIoPanel />}
+      {adminLocked ? (
+        <div className="rounded-xl border border-line bg-chip/50 p-5 text-center space-y-3">
+          <h3 className="text-sm font-semibold text-content">管理员验证</h3>
+          <p className="text-xs text-muted leading-relaxed">
+            当前为访客模式，视频源、直播源、订阅与配置导入导出仅限管理员密码解锁后管理。
+          </p>
+          <button type="button" onClick={openLogin} className="btn-primary text-xs px-4 py-2">
+            输入管理密码
+          </button>
+        </div>
+      ) : (
+        <>
+          {current === 'vod' && <VodSourcesPanel />}
+          {current === 'live' && <LiveSourceManager />}
+          {current === 'playback' && <PlaybackPanel />}
+          {current === 'image' && <ImagePanel />}
+          {current === 'home' && <HomePanel />}
+          {current === 'subs' && <SourceSubscriptions />}
+          {current === 'io' && <ConfigIoPanel />}
+        </>
+      )}
     </Drawer>
   );
 }

@@ -18,6 +18,12 @@ type SetupRequired = boolean;
 interface AuthContextValue {
   checked: boolean;
   verified: boolean;
+  /** 是否已配置服务器密码 */
+  passwordRequired: boolean;
+  /** 是否开启访客免密浏览 */
+  guestAccess: boolean;
+  /** 是否允许浏览与播放（管理员已验证 或 开启访客访问） */
+  canBrowse: boolean;
   /** 服务器未设置 PASSWORD，需要管理员配置 */
   setupRequired: SetupRequired;
   /** /api/status 返回的应用版本（构建时从 package.json 注入） */
@@ -29,6 +35,9 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   checked: false,
   verified: false,
+  passwordRequired: false,
+  guestAccess: false,
+  canBrowse: false,
   setupRequired: false,
   version: null,
   openLogin: () => {},
@@ -42,6 +51,8 @@ export function useAuth(): AuthContextValue {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [passwordRequired, setPasswordRequired] = useState(false);
+  const [guestAccess, setGuestAccess] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -55,6 +66,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .fetchQuery({ queryKey: STATUS_QUERY_KEY, queryFn: () => api.status() })
       .then((s) => {
         if (cancelled) return;
+        setPasswordRequired(s.passwordRequired);
+        setGuestAccess(Boolean(s.guestAccess));
         setVerified(!s.passwordRequired || s.verified);
         setSetupRequired(false);
         setVersion(s.version);
@@ -115,8 +128,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [toast, queryClient]);
 
+  const canBrowse = verified || guestAccess;
+
   return (
-    <AuthContext.Provider value={{ checked, verified, setupRequired, version, openLogin, logout }}>
+    <AuthContext.Provider value={{ checked, verified, passwordRequired, guestAccess, canBrowse, setupRequired, version, openLogin, logout }}>
       {children}
       {modalOpen && (
         <LoginModal
