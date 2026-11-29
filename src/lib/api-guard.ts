@@ -1,24 +1,28 @@
 import { NextResponse } from 'next/server';
-import { isGuestAccessEnabled, isPasswordConfigured, sessionFromCookieHeader } from './auth';
+import { isPasswordConfigured, sessionRoleFromCookieHeader } from './auth';
 
-/** 浏览/播放 API 守卫：开启访客模式或未配置密码时放行；否则要求已登录 */
+/** 浏览/播放 API 守卫：未配置密码时放行；配置密码后 user/admin 均可访问，未登录返回 401 */
 export function guardRequest(req: Request): NextResponse | null {
-  if (isGuestAccessEnabled() || !isPasswordConfigured()) {
+  if (!isPasswordConfigured()) {
     return null;
   }
-  if (!sessionFromCookieHeader(req.headers.get('cookie'))) {
+  if (!sessionRoleFromCookieHeader(req.headers.get('cookie'))) {
     return NextResponse.json({ error: '未登录' }, { status: 401 });
   }
   return null;
 }
 
-/** 管理 API 守卫：只要配置了 PASSWORD，无论是否开启访客模式，一律要求管理员会话 */
+/** 管理 API 守卫：未登录返回 401，普通用户返回 403，仅 admin 放行 */
 export function guardAdminRequest(req: Request): NextResponse | null {
   if (!isPasswordConfigured()) {
     return null;
   }
-  if (!sessionFromCookieHeader(req.headers.get('cookie'))) {
-    return NextResponse.json({ error: '需要管理员登录' }, { status: 401 });
+  const role = sessionRoleFromCookieHeader(req.headers.get('cookie'));
+  if (!role) {
+    return NextResponse.json({ error: '未登录' }, { status: 401 });
+  }
+  if (role !== 'admin') {
+    return NextResponse.json({ error: '需要管理员权限' }, { status: 403 });
   }
   return null;
 }

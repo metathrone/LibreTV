@@ -129,8 +129,10 @@ export interface AuthStatusResponse {
   passwordRequired: boolean;
   /** 当前会话是否已验证 */
   verified: boolean;
-  /** 是否开启访客免密浏览（PASSWORD 仅用于管理） */
-  guestAccess?: boolean;
+  /** 当前会话角色（admin 具备管理权限，user 仅限浏览播放） */
+  role?: 'admin' | 'user' | null;
+  /** 当前会话是否具备管理员权限 */
+  isAdmin?: boolean;
   version: string;
   /** 部署者通过 DEFAULT_SOURCES 环境变量预置的采集站（未配置时为空数组） */
   defaultSources: SourceConfig[];

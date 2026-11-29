@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isGuestAccessEnabled, isPasswordConfigured, sessionFromCookieHeader } from '@/lib/auth';
+import { isPasswordConfigured, sessionRoleFromCookieHeader } from '@/lib/auth';
 import { getEnvSources } from '@/lib/env-sources';
 import { getEnvLiveSources } from '@/lib/env-live-sources';
 import { getEnvSubscriptions } from '@/lib/env-subscriptions';
@@ -11,12 +11,14 @@ export const runtime = 'nodejs';
 /** 站点状态：客户端据此决定是否弹出登录框 / 提示管理员配置密码，并获取预置采集站与预置直播源 */
 export async function GET(req: Request) {
   const passwordRequired = isPasswordConfigured();
-  const verified = passwordRequired && sessionFromCookieHeader(req.headers.get('cookie'));
-  const guestAccess = isGuestAccessEnabled();
+  const role = passwordRequired ? sessionRoleFromCookieHeader(req.headers.get('cookie')) : 'admin';
+  const verified = role !== null;
+  const isAdmin = role === 'admin';
   return NextResponse.json({
     passwordRequired,
     verified,
-    guestAccess,
+    role,
+    isAdmin,
     // 构建时由 next.config.ts 从 package.json 注入
     version: process.env.APP_VERSION || 'dev',
     // 部署者通过 DEFAULT_SOURCES 预置的采集站

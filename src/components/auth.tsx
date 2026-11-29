@@ -18,12 +18,12 @@ type SetupRequired = boolean;
 interface AuthContextValue {
   checked: boolean;
   verified: boolean;
+  /** 是否具备管理员权限（源管理 / 配置导入导出） */
+  isAdmin: boolean;
+  /** 当前角色 */
+  role: 'admin' | 'user' | null;
   /** 是否已配置服务器密码 */
   passwordRequired: boolean;
-  /** 是否开启访客免密浏览 */
-  guestAccess: boolean;
-  /** 是否允许浏览与播放（管理员已验证 或 开启访客访问） */
-  canBrowse: boolean;
   /** 服务器未设置 PASSWORD，需要管理员配置 */
   setupRequired: SetupRequired;
   /** /api/status 返回的应用版本（构建时从 package.json 注入） */
@@ -35,9 +35,9 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   checked: false,
   verified: false,
+  isAdmin: false,
+  role: null,
   passwordRequired: false,
-  guestAccess: false,
-  canBrowse: false,
   setupRequired: false,
   version: null,
   openLogin: () => {},
@@ -51,13 +51,26 @@ export function useAuth(): AuthContextValue {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [role, setRole] = useState<'admin' | 'user' | null>(null);
   const [passwordRequired, setPasswordRequired] = useState(false);
-  const [guestAccess, setGuestAccess] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+
+  const applyStatus = useCallback((s: AuthStatusResponse) => {
+    const authed = !s.passwordRequired || s.verified;
+    const resolvedRole = !s.passwordRequired ? 'admin' : (s.role ?? (s.verified ? 'admin' : null));
+    setPasswordRequired(s.passwordRequired);
+    setVerified(authed);
+    setRole(resolvedRole);
+    setIsAdmin(resolvedRole === 'admin');
+    setSetupRequired(false);
+    setVersion(s.version);
+    setChecked(true);
+  }, []);
 
   // 与 Providers 共用同一 query key 与缓存，避免 /api/status 被请求两次
   useEffect(() => {
@@ -66,12 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .fetchQuery({ queryKey: STATUS_QUERY_KEY, queryFn: () => api.status() })
       .then((s) => {
         if (cancelled) return;
-        setPasswordRequired(s.passwordRequired);
-        setGuestAccess(Boolean(s.guestAccess));
-        setVerified(!s.passwordRequired || s.verified);
-        setSetupRequired(false);
-        setVersion(s.version);
-        setChecked(true);
+        applyStatus(s);
       })
       .catch(() => {
         if (!cancelled) setChecked(true);
@@ -79,7 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [queryClient]);
+  }, [queryClient, applyStatus]);
 
   useEffect(
     () =>
@@ -88,6 +96,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (setup) return;
         setSetupRequired(false);
         setVerified(false);
+        setIsAdmin(false);
+        setRole(null);
         setModalOpen(true);
       }),
     []
@@ -100,6 +110,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api.logout();
     } finally {
       setVerified(false);
+      setIsAdmin(false);
+      setRole(null);
       toast('已退出登录', 'info');
     }
   }, [toast]);
@@ -108,30 +120,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setVerified(true);
     setSetupRequired(false);
     setModalOpen(false);
-    // 登录前以 401 失败的查询（如豆瓣推荐）需要重新拉取
     queryClient.invalidateQueries();
     toast('验证成功', 'success');
-    // 预置订阅（DEFAULT_SUBSCRIPTIONS）的首屏同步发生在登录之前，会 401 静默失败，
-    // 这里用缓存中的 /api/status 补跑一次（缓存缺失时回落为一次请求）
     try {
-      const cached = queryClient.getQueryData<AuthStatusResponse>(STATUS_QUERY_KEY);
-      const status =
-        cached ??
-        (await queryClient.fetchQuery<AuthStatusResponse>({
-          queryKey: STATUS_QUERY_KEY,
-          queryFn: () => api.status(),
-          staleTime: 0,
-        }));
-      if (status) await applyEnvPresets(status, { verified: true });
+      const status = await queryClient.fetchQuery<AuthStatusResponse>({
+        queryKey: STATUS_QUERY_KEY,
+        queryFn: () => api.status(),
+        staleTime: 0,
+      });
+      if (status) {
+        applyStatus(status);
+        await applyEnvPresets(status, { verified: true });
+      }
     } catch {
       // 补拉预置数据失败不影响登录后的正常使用
     }
-  }, [toast, queryClient]);
-
-  const canBrowse = verified || guestAccess;
+  }, [toast, queryClient, applyStatus]);
 
   return (
-    <AuthContext.Provider value={{ checked, verified, passwordRequired, guestAccess, canBrowse, setupRequired, version, openLogin, logout }}>
+    <AuthContext.Provider value={{ checked, verified, isAdmin, role, passwordRequired, setupRequired, version, openLogin, logout }}>
       {children}
       {modalOpen && (
         <LoginModal

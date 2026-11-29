@@ -9,6 +9,8 @@ import crypto from 'node:crypto';
  * - 登录接口只接受 POST body，不再把明文密码放 query。
  */
 
+export type SessionRole = 'admin' | 'user';
+
 export const SESSION_COOKIE = 'ltv_session';
 const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 天
 
@@ -16,13 +18,12 @@ export function getPassword(): string {
   return process.env.PASSWORD || '';
 }
 
-export function isPasswordConfigured(): boolean {
-  return getPassword().length > 0;
+export function getUserPassword(): string {
+  return process.env.USER_PASSWORD || '';
 }
 
-/** 是否允许访客免密浏览与播放（此时 PASSWORD 仅用于保护管理接口与设置面板） */
-export function isGuestAccessEnabled(): boolean {
-  return process.env.GUEST_ACCESS === 'true';
+export function isPasswordConfigured(): boolean {
+  return getPassword().length > 0;
 }
 
 function getSecret(): string {
@@ -34,51 +35,75 @@ function hmac(payload: string): string {
   return crypto.createHmac('sha256', getSecret()).update(payload).digest('hex');
 }
 
-/** 生成签名会话 token：`<expiresAtMs>.<hmac>` */
-export function signSession(): { token: string; expiresAt: number } {
+/** 生成签名会话 token：`<role>:<expiresAtMs>.<hmac>` */
+export function signSession(role: SessionRole = 'admin'): { token: string; expiresAt: number } {
   const expiresAt = Date.now() + SESSION_TTL_MS;
-  const payload = String(expiresAt);
+  const payload = `${role}:${expiresAt}`;
   return { token: `${payload}.${hmac(payload)}`, expiresAt };
 }
 
-/** 校验会话 token 的签名与有效期 */
-export function verifySession(token: string | undefined | null): boolean {
-  if (!token) return false;
+/** 校验会话 token 的签名、有效期并解析角色 */
+export function verifySessionRole(token: string | undefined | null): SessionRole | null {
+  if (!token) return null;
   const dot = token.lastIndexOf('.');
-  if (dot <= 0) return false;
+  if (dot <= 0) return null;
   const payload = token.slice(0, dot);
   const sig = token.slice(dot + 1);
   const expected = hmac(payload);
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
-  const expiresAt = parseInt(payload, 10);
-  if (!Number.isFinite(expiresAt)) return false;
-  return Date.now() < expiresAt;
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const colon = payload.indexOf(':');
+  if (colon <= 0) return null;
+  const role = payload.slice(0, colon);
+  if (role !== 'admin' && role !== 'user') return null;
+  const expiresAt = parseInt(payload.slice(colon + 1), 10);
+  if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) return null;
+  return role;
 }
 
-/** 恒定时间比较密码（比较 sha256 摘要避免长度泄漏） */
-export function checkPassword(input: string): boolean {
-  const password = getPassword();
-  if (!password) return false;
+/** 校验会话 token 的签名与有效期 */
+export function verifySession(token: string | undefined | null): boolean {
+  return verifySessionRole(token) !== null;
+}
+
+function safeEqualPassword(input: string, target: string): boolean {
+  if (!target) return false;
   const a = crypto.createHash('sha256').update(input).digest();
-  const b = crypto.createHash('sha256').update(password).digest();
+  const b = crypto.createHash('sha256').update(target).digest();
   return crypto.timingSafeEqual(a, b);
 }
 
-/** 从请求 Cookie 中解析会话 */
-export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
-  if (!cookieHeader) return false;
+/** 校验密码并返回对应角色（admin 优先，其次 user；不匹配返回 null） */
+export function authenticatePassword(input: string): SessionRole | null {
+  if (safeEqualPassword(input, getPassword())) return 'admin';
+  if (safeEqualPassword(input, getUserPassword())) return 'user';
+  return null;
+}
+
+/** 恒定时间比较管理员密码（比较 sha256 摘要避免长度泄漏） */
+export function checkPassword(input: string): boolean {
+  return safeEqualPassword(input, getPassword());
+}
+
+/** 从请求 Cookie 中解析会话角色 */
+export function sessionRoleFromCookieHeader(cookieHeader: string | null): SessionRole | null {
+  if (!cookieHeader) return null;
   const cookies = cookieHeader.split(';');
   for (const c of cookies) {
     const eq = c.indexOf('=');
     if (eq === -1) continue;
     const name = c.slice(0, eq).trim();
     if (name === SESSION_COOKIE) {
-      return verifySession(decodeURIComponent(c.slice(eq + 1).trim()));
+      return verifySessionRole(decodeURIComponent(c.slice(eq + 1).trim()));
     }
   }
-  return false;
+  return null;
+}
+
+/** 从请求 Cookie 中解析会话 */
+export function sessionFromCookieHeader(cookieHeader: string | null): boolean {
+  return sessionRoleFromCookieHeader(cookieHeader) !== null;
 }
 
 // —— 登录速率限制（内存实现，单实例部署足够；多实例可换 Redis） ——
